@@ -1,0 +1,69 @@
+{
+    "packName": "Stonecraft HD Pixel Pack",
+    "version": "1.0.0",
+    "description": "Multi-resolution high fidelity voxel style pack built procedurally.",
+    "resolutions": [
+        "16x",
+        "32x",
+        "64x",
+        "128x"
+    ],
+    "defaultResolution": "32x",
+    "assets": {
+        "blocks": [
+            "grass_top",
+            "grass_side",
+            "dirt",
+            "stone",
+            "cobblestone",
+            "sand",
+            "sandstone",
+            "gravel",
+            "clay",
+            "snow",
+            "ice",
+            "oak_log_side",
+            "oak_log_rings",
+            "planks",
+            "leaves",
+            "glass",
+            "coal_ore",
+            "iron_ore",
+            "gold_ore",
+            "diamond_ore",
+            "emerald_ore",
+            "redstone_ore",
+            "copper_ore",
+            "bedrock",
+            "obsidian",
+            "water",
+            "lava",
+            "glowstone",
+            "netherrack",
+            "end_stone",
+            "cactus_side",
+            "cactus_top",
+            "bricks",
+            "stone_bricks",
+            "flower"
+        ],
+        "items": [
+            "pickaxe_wood",
+            "pickaxe_diamond",
+            "sword_diamond",
+            "bread"
+        ],
+        "entities": [
+            "player",
+            "zombie",
+            "skeleton",
+            "creeper"
+        ],
+        "environment": [
+            "sun",
+            "moon",
+            "clouds",
+            "rain"
+        ]
+    }
+}
