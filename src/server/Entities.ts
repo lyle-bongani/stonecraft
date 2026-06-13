@@ -7,6 +7,12 @@ import { BlockType } from "../common/Blocks";
 import { VillagerProfession, VillagerState, VillagerSystem } from "./VillagerSystem";
 import { BossType, BossState, BossSystem } from "./BossSystem";
 
+export interface PlayerUpdateState {
+    position: Vector3;
+    dead: boolean;
+    takeDamage?: (amount: number) => void;
+}
+
 export abstract class Entity {
     public id: string;
     public type: MobType;
@@ -20,6 +26,7 @@ export abstract class Entity {
     public onGround: boolean = false;
     public dead: boolean = false;
     public dimension: "overworld" | "nether" | "end" = "overworld";
+    public isOnFire: boolean = false;
 
     constructor(id: string, type: MobType, pos: Vector3, maxHealth: number, size: Vector3) {
         this.id = id;
@@ -41,8 +48,10 @@ export abstract class Entity {
     abstract update(
         tickCount: number,
         getBlock: (x: number, y: number, z: number) => BlockType,
-        players: Map<string, { position: Vector3; dead: boolean }>,
-        spawnProjectile: (e: Entity) => void
+        players: Map<string, PlayerUpdateState>,
+        spawnProjectile: (e: Entity) => void,
+        lightLevel: number,
+        worldTime: number
     ): void;
 
     /**
@@ -76,8 +85,10 @@ export class Sheep extends Entity {
     update(
         tickCount: number,
         getBlock: (x: number, y: number, z: number) => BlockType,
-        players: Map<string, { position: Vector3 }>,
-        spawnProjectile: (e: Entity) => void
+        players: Map<string, PlayerUpdateState>,
+        spawnProjectile: (e: Entity) => void,
+        lightLevel: number,
+        worldTime: number
     ): void {
         this.applyPhysics(getBlock);
 
@@ -115,10 +126,26 @@ export class Zombie extends Entity {
     update(
         tickCount: number,
         getBlock: (x: number, y: number, z: number) => BlockType,
-        players: Map<string, { position: Vector3; dead: boolean }>,
-        spawnProjectile: (e: Entity) => void
+        players: Map<string, PlayerUpdateState>,
+        spawnProjectile: (e: Entity) => void,
+        lightLevel: number,
+        worldTime: number
     ): void {
+        if (this.dead) return;
         this.applyPhysics(getBlock);
+
+        // Sunlight burning logic
+        const skylight = (lightLevel >> 4) & 0x0F;
+        const isDay = worldTime >= 0 && worldTime < 12000;
+        const currentBlock = getBlock(Math.floor(this.position.x), Math.floor(this.position.y), Math.floor(this.position.z));
+        if (this.dimension === "overworld" && isDay && skylight >= 10 && currentBlock !== BlockType.WATER) {
+            this.isOnFire = true;
+            if (tickCount % 20 === 0) {
+                this.takeDamage(1);
+            }
+        } else {
+            this.isOnFire = false;
+        }
 
         // Find nearest player
         let target: Vector3 | null = null;
@@ -180,10 +207,26 @@ export class Skeleton extends Entity {
     update(
         tickCount: number,
         getBlock: (x: number, y: number, z: number) => BlockType,
-        players: Map<string, { position: Vector3; dead: boolean }>,
-        spawnProjectile: (e: Entity) => void
+        players: Map<string, PlayerUpdateState>,
+        spawnProjectile: (e: Entity) => void,
+        lightLevel: number,
+        worldTime: number
     ): void {
+        if (this.dead) return;
         this.applyPhysics(getBlock);
+
+        // Sunlight burning logic
+        const skylight = (lightLevel >> 4) & 0x0F;
+        const isDay = worldTime >= 0 && worldTime < 12000;
+        const currentBlock = getBlock(Math.floor(this.position.x), Math.floor(this.position.y), Math.floor(this.position.z));
+        if (this.dimension === "overworld" && isDay && skylight >= 10 && currentBlock !== BlockType.WATER) {
+            this.isOnFire = true;
+            if (tickCount % 20 === 0) {
+                this.takeDamage(1);
+            }
+        } else {
+            this.isOnFire = false;
+        }
 
         let target: Vector3 | null = null;
         let minDist = 18.0;
@@ -257,9 +300,12 @@ export class Creeper extends Entity {
     update(
         tickCount: number,
         getBlock: (x: number, y: number, z: number) => BlockType,
-        players: Map<string, { position: Vector3; dead: boolean }>,
-        spawnProjectile: (e: Entity) => void
+        players: Map<string, PlayerUpdateState>,
+        spawnProjectile: (e: Entity) => void,
+        lightLevel: number,
+        worldTime: number
     ): void {
+        if (this.dead) return;
         this.applyPhysics(getBlock);
 
         let target: Vector3 | null = null;
@@ -315,8 +361,10 @@ export class ArrowProjectile extends Entity {
     update(
         tickCount: number,
         getBlock: (x: number, y: number, z: number) => BlockType,
-        players: Map<string, { position: Vector3; dead: boolean; takeDamage: (d: number) => void }>,
-        spawnProjectile: (e: Entity) => void
+        players: Map<string, PlayerUpdateState>,
+        spawnProjectile: (e: Entity) => void,
+        lightLevel: number,
+        worldTime: number
     ): void {
         this.lifeTicks--;
         if (this.lifeTicks <= 0) {
@@ -344,7 +392,7 @@ export class ArrowProjectile extends Entity {
             const dist = this.position.distance(p.position);
             if (dist < 1.0) {
                 // Hit player!
-                p.takeDamage(4); // 2 hearts
+                p.takeDamage?.(4); // 2 hearts
                 this.dead = true;
                 break;
             }
@@ -369,8 +417,10 @@ export class Pig extends Entity {
     update(
         tickCount: number,
         getBlock: (x: number, y: number, z: number) => BlockType,
-        players: Map<string, { position: Vector3 }>,
-        spawnProjectile: (e: Entity) => void
+        players: Map<string, PlayerUpdateState>,
+        spawnProjectile: (e: Entity) => void,
+        lightLevel: number,
+        worldTime: number
     ): void {
         this.applyPhysics(getBlock);
 
@@ -428,8 +478,10 @@ export class Villager extends Entity {
     update(
         tickCount: number,
         getBlock: (x: number, y: number, z: number) => BlockType,
-        players: Map<string, { position: Vector3 }>,
-        spawnProjectile: (e: Entity) => void
+        players: Map<string, PlayerUpdateState>,
+        spawnProjectile: (e: Entity) => void,
+        lightLevel: number,
+        worldTime: number
     ): void {
         this.applyPhysics(getBlock);
 
@@ -496,8 +548,10 @@ export class StoneGuardian extends Entity {
     update(
         tickCount: number,
         getBlock: (x: number, y: number, z: number) => BlockType,
-        players: Map<string, { position: Vector3; dead: boolean; takeDamage: (d: number) => void }>,
-        spawnProjectile: (e: Entity) => void
+        players: Map<string, PlayerUpdateState>,
+        spawnProjectile: (e: Entity) => void,
+        lightLevel: number,
+        worldTime: number
     ): void {
         this.applyPhysics(getBlock);
 
@@ -508,7 +562,7 @@ export class StoneGuardian extends Entity {
         }
 
         // AI targets nearest player
-        let target: { position: Vector3; takeDamage: (d: number) => void } | null = null;
+        let target: PlayerUpdateState | null = null;
         let minDist = 20.0;
 
         for (const [_, p] of players) {
@@ -534,7 +588,7 @@ export class StoneGuardian extends Entity {
                 this.attackCooldown--;
             } else if (minDist < 2.2) {
                 this.attackCooldown = this.phase === 2 ? 30 : 50; // faster attacks in Phase 2
-                target.takeDamage(this.phase === 2 ? 8 : 5);
+                target.takeDamage?.(this.phase === 2 ? 8 : 5);
             }
         } else {
             this.velocity.x = 0;
@@ -558,8 +612,10 @@ export class SkeletonKing extends Entity {
     update(
         tickCount: number,
         getBlock: (x: number, y: number, z: number) => BlockType,
-        players: Map<string, { position: Vector3; dead: boolean; takeDamage: (d: number) => void }>,
-        spawnProjectile: (e: Entity) => void
+        players: Map<string, PlayerUpdateState>,
+        spawnProjectile: (e: Entity) => void,
+        lightLevel: number,
+        worldTime: number
     ): void {
         this.applyPhysics(getBlock);
 
@@ -568,7 +624,7 @@ export class SkeletonKing extends Entity {
             console.log("[Boss] Skeleton King entered Phase 2! Shoots faster and summons reinforcements.");
         }
 
-        let target: { position: Vector3; takeDamage: (d: number) => void } | null = null;
+        let target: PlayerUpdateState | null = null;
         let minDist = 25.0;
 
         for (const [_, p] of players) {
@@ -634,8 +690,10 @@ export class CaveBeast extends Entity {
     update(
         tickCount: number,
         getBlock: (x: number, y: number, z: number) => BlockType,
-        players: Map<string, { position: Vector3; dead: boolean; takeDamage: (d: number) => void }>,
-        spawnProjectile: (e: Entity) => void
+        players: Map<string, PlayerUpdateState>,
+        spawnProjectile: (e: Entity) => void,
+        lightLevel: number,
+        worldTime: number
     ): void {
         this.applyPhysics(getBlock);
 
@@ -644,7 +702,7 @@ export class CaveBeast extends Entity {
             console.log("[Boss] Cave Beast entered Phase 2! Attacks and charges with absolute fury.");
         }
 
-        let target: { position: Vector3; takeDamage: (d: number) => void } | null = null;
+        let target: PlayerUpdateState | null = null;
         let minDist = 20.0;
 
         for (const [_, p] of players) {
@@ -671,7 +729,7 @@ export class CaveBeast extends Entity {
                 this.attackCooldown--;
             } else if (minDist < 2.0) {
                 this.attackCooldown = 30;
-                target.takeDamage(this.phase === 2 ? 10 : 6);
+                target.takeDamage?.(this.phase === 2 ? 10 : 6);
             }
         } else {
             this.velocity.x = 0;
@@ -695,8 +753,10 @@ export class AncientDragon extends Entity {
     update(
         tickCount: number,
         getBlock: (x: number, y: number, z: number) => BlockType,
-        players: Map<string, { position: Vector3; dead: boolean; takeDamage: (d: number) => void }>,
-        spawnProjectile: (e: Entity) => void
+        players: Map<string, PlayerUpdateState>,
+        spawnProjectile: (e: Entity) => void,
+        lightLevel: number,
+        worldTime: number
     ): void {
         // Flying entities ignore normal gravity and wall collisions
         if (this.health < this.maxHealth * 0.5 && this.phase === 1) {
@@ -704,7 +764,7 @@ export class AncientDragon extends Entity {
             console.log("[Boss] Ancient Dragon entered Phase 2! Senses are hyper-reactive!");
         }
 
-        let target: { position: Vector3; takeDamage: (d: number) => void } | null = null;
+        let target: PlayerUpdateState | null = null;
         let minDist = 100.0;
 
         for (const [_, p] of players) {

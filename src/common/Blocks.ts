@@ -48,8 +48,11 @@ export enum BlockType {
     BRICKS = 44,
     STONE_BRICKS = 45,
     SNOW = 46,
-    ICE = 47
+    ICE = 47,
+    TALL_GRASS = 48,
+    POPPY = 49
 }
+
 
 export interface BlockProperties {
     id: BlockType;
@@ -736,6 +739,34 @@ export const BLOCK_PROPERTIES: Record<BlockType, BlockProperties> = {
         colorTop: [180, 220, 255],
         colorSide: [180, 220, 255],
         colorBottom: [180, 220, 255],
+        isLiquid: false,
+        isRendered: true
+    },
+    [BlockType.TALL_GRASS]: {
+        id: BlockType.TALL_GRASS,
+        name: "Tall Grass",
+        isSolid: false,
+        isTransparent: true,
+        isGravityAffected: false,
+        lightEmission: 0,
+        lightOpacity: 0,
+        colorTop: [86, 125, 70],
+        colorSide: [86, 125, 70],
+        colorBottom: [86, 125, 70],
+        isLiquid: false,
+        isRendered: true
+    },
+    [BlockType.POPPY]: {
+        id: BlockType.POPPY,
+        name: "Poppy",
+        isSolid: false,
+        isTransparent: true,
+        isGravityAffected: false,
+        lightEmission: 0,
+        lightOpacity: 0,
+        colorTop: [200, 50, 50],
+        colorSide: [200, 50, 50],
+        colorBottom: [86, 125, 70],
         isLiquid: false,
         isRendered: true
     }

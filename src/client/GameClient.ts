@@ -6,22 +6,32 @@ import { BlockType, BLOCK_PROPERTIES } from "../common/Blocks";
 import { Vector3, raycastVoxel } from "../common/Math";
 import { moveEntity } from "../common/Physics";
 import { InputManager } from "./Input";
-import { Renderer } from "./Renderer";
+import { Renderer, getBlockDropItem, createBlockGeometry, createItemGeometry } from "./Renderer";
 import { HUD } from "./HUD";
 import { InventoryUI } from "./InventoryUI";
 import { ChunkGeometryBuilder } from "./ChunkGeometry";
 import { SoundManager } from "./SoundManager";
 
 export class GameClient {
-    private socket!: WebSocket;
+    private socket!: any;
     private input!: InputManager;
     private renderer!: Renderer;
     private hud!: HUD;
     private inventoryUI!: InventoryUI;
+    private active = true;
+    private clientMouseMoveHandler!: (e: MouseEvent) => void;
 
     // Voxel storage (cached client-side for rendering & prediction physics)
     private loadedChunks: Map<string, { blocks: Uint8Array; light: Uint8Array }> = new Map();
     private chunkMeshes: Map<string, THREE.Mesh[]> = new Map(); // each key can hold solid and transparent meshes
+    private itemDrops: Array<{
+        mesh: THREE.Object3D;
+        type: string | BlockType;
+        velocity: THREE.Vector3;
+        createdAt: number;
+        bobOffset: number;
+        isPickingUp: boolean;
+    }> = [];
 
     // Player states
     private playerId!: string;
@@ -43,6 +53,11 @@ export class GameClient {
 
     private hotbarItems: Array<{ type: string | BlockType; count: number } | null> = new Array(9).fill(null);
     private fullInventory: Array<{ type: string | BlockType; count: number } | null> = new Array(36).fill(null);
+    
+    private lastShowInventory = false;
+    private activeContainer: "inventory" | "crafting" | "furnace" | "brewing" | "chest" = "inventory";
+    private containerState: any = null;
+    private stepDistance = 0;
 
     // Timing
     private lastTime = Date.now();
@@ -51,7 +66,7 @@ export class GameClient {
 
     constructor(private canvas: HTMLCanvasElement) {}
 
-    init(username: string, mode: "survival" | "creative", serverUrl: string = `ws://${window.location.hostname}:8080`): void {
+    init(username: string, mode: "survival" | "creative", serverUrl: string = `ws://${window.location.hostname}:8080`, customSocket?: any): void {
         console.log(`Connecting to Stonecraft server at ${serverUrl}...`);
 
         this.input = new InputManager(this.canvas);
@@ -60,7 +75,7 @@ export class GameClient {
         this.inventoryUI = new InventoryUI();
 
         // Bind Mouse Move for FPS controls
-        document.addEventListener("mousemove", (e) => {
+        this.clientMouseMoveHandler = (e: MouseEvent) => {
             if (this.input.isPointerLocked) {
                 const sensitivity = 0.002;
                 this.playerYaw -= e.movementX * sensitivity;
@@ -70,7 +85,8 @@ export class GameClient {
                 const maxPitch = Math.PI / 2 - 0.05;
                 this.playerPitch = Math.max(-maxPitch, Math.min(maxPitch, this.playerPitch));
             }
-        });
+        };
+        document.addEventListener("mousemove", this.clientMouseMoveHandler);
 
         // Bind inventory updates UI
         this.inventoryUI.bindOnAction((action, slotIndex, containerId, amount) => {
@@ -81,7 +97,11 @@ export class GameClient {
         });
 
         // Initialize WebSockets
-        this.socket = new WebSocket(serverUrl);
+        if (customSocket) {
+            this.socket = customSocket;
+        } else {
+            this.socket = new WebSocket(serverUrl);
+        }
 
         this.socket.onopen = () => {
             console.log("Connected to server! Sending C_JOIN...");
@@ -91,7 +111,7 @@ export class GameClient {
             }));
         };
 
-        this.socket.onmessage = (event) => {
+        this.socket.onmessage = (event: any) => {
             const msg: NetworkMessage = JSON.parse(event.data);
             this.handleServerMessage(msg);
         };
@@ -133,7 +153,7 @@ export class GameClient {
 
                 // Update inventory UI overlay if currently open
                 if (this.input.showInventory) {
-                    this.inventoryUI.show("inventory", this.fullInventory);
+                    this.inventoryUI.show(this.activeContainer, this.fullInventory, this.containerState, this.mode === "creative");
                 }
                 break;
 
@@ -153,7 +173,8 @@ export class GameClient {
                     payload.type,
                     new THREE.Vector3(payload.x, payload.y, payload.z),
                     payload.yaw,
-                    payload.pitch
+                    payload.pitch,
+                    payload.isOnFire
                 );
                 break;
 
@@ -197,6 +218,7 @@ export class GameClient {
         const lz = ((z % 16) + 16) % 16;
         const idx = lx * 16 * 128 + lz * 128 + y;
 
+        const oldBlock = chunk.blocks[idx];
         chunk.blocks[idx] = blockType;
         chunk.light[idx] = light;
 
@@ -206,6 +228,10 @@ export class GameClient {
         if (lx === 15) this.rebuildChunkMesh(cx + 1, cz);
         if (lz === 0) this.rebuildChunkMesh(cx, cz - 1);
         if (lz === 15) this.rebuildChunkMesh(cx, cz + 1);
+
+        if (oldBlock !== BlockType.AIR && blockType === BlockType.AIR) {
+            this.spawnItemDrop(x, y, z, oldBlock);
+        }
     }
 
     private getBlock(x: number, y: number, z: number): BlockType {
@@ -262,7 +288,126 @@ export class GameClient {
         this.chunkMeshes.set(key, [solidMesh]);
     }
 
+    private spawnItemDrop(x: number, y: number, z: number, blockType: BlockType): void {
+        const dropItem = getBlockDropItem(blockType);
+        if (!dropItem) return;
+
+        // Create item mesh
+        let mesh: THREE.Object3D;
+        if (typeof dropItem.type === "number") {
+            const geom = createBlockGeometry(dropItem.type, 0.25);
+            mesh = new THREE.Mesh(geom, this.renderer.voxelMaterial);
+        } else {
+            const geom = createItemGeometry(dropItem.type, 0.3);
+            mesh = new THREE.Mesh(geom, this.renderer.itemMaterial);
+        }
+
+        const group = new THREE.Group();
+        group.position.set(x + 0.5, y + 0.5, z + 0.5);
+        mesh.position.set(0, 0, 0);
+        group.add(mesh);
+
+        this.renderer.scene.add(group);
+
+        const velocity = new THREE.Vector3(
+            (Math.random() - 0.5) * 1.5,
+            Math.random() * 2.0 + 1.5,
+            (Math.random() - 0.5) * 1.5
+        );
+
+        this.itemDrops.push({
+            mesh: group,
+            type: dropItem.type,
+            velocity,
+            createdAt: Date.now(),
+            bobOffset: Math.random() * Math.PI * 2,
+            isPickingUp: false
+        });
+    }
+
+    private updateItemDrops(dt: number): void {
+        const playerEye = this.playerPos.clone().add(new THREE.Vector3(0, 0.9, 0));
+
+        for (let i = this.itemDrops.length - 1; i >= 0; i--) {
+            const drop = this.itemDrops[i];
+            const elapsed = Date.now() - drop.createdAt;
+
+            if (drop.isPickingUp) {
+                const dir = playerEye.clone().sub(drop.mesh.position);
+                const dist = dir.length();
+
+                if (dist < 0.35) {
+                    this.triggerItemPickup(drop.type);
+                    this.renderer.scene.remove(drop.mesh);
+                    drop.mesh.traverse((child) => {
+                        if (child instanceof THREE.Mesh) {
+                            child.geometry.dispose();
+                        }
+                    });
+                    this.itemDrops.splice(i, 1);
+                    continue;
+                } else {
+                    const speed = 12.0 * dt;
+                    dir.normalize().multiplyScalar(speed);
+                    drop.mesh.position.add(dir);
+                }
+            } else {
+                drop.velocity.y -= 9.8 * dt;
+
+                const nextPos = drop.mesh.position.clone().addScaledVector(drop.velocity, dt);
+
+                // Y collision
+                if (drop.velocity.y < 0) {
+                    const checkY = Math.floor(nextPos.y - 0.1);
+                    const block = this.getBlock(Math.floor(nextPos.x), checkY, Math.floor(nextPos.z));
+                    if (BLOCK_PROPERTIES[block]?.isSolid) {
+                        drop.velocity.y = 0;
+                        drop.velocity.x *= 0.6;
+                        drop.velocity.z *= 0.6;
+                        nextPos.y = checkY + 1.1;
+                    }
+                }
+
+                // X collision
+                const checkX = Math.floor(nextPos.x + Math.sign(drop.velocity.x) * 0.15);
+                const blockX = this.getBlock(checkX, Math.floor(nextPos.y), Math.floor(nextPos.z));
+                if (BLOCK_PROPERTIES[blockX]?.isSolid) {
+                    drop.velocity.x = -drop.velocity.x * 0.4;
+                }
+
+                // Z collision
+                const checkZ = Math.floor(nextPos.z + Math.sign(drop.velocity.z) * 0.15);
+                const blockZ = this.getBlock(Math.floor(nextPos.x), Math.floor(nextPos.y), checkZ);
+                if (BLOCK_PROPERTIES[blockZ]?.isSolid) {
+                    drop.velocity.z = -drop.velocity.z * 0.4;
+                }
+
+                drop.mesh.position.copy(nextPos);
+
+                drop.mesh.rotation.y += dt * 2.0;
+                drop.bobOffset += dt * 3.0;
+                if (drop.mesh.children[0]) {
+                    drop.mesh.children[0].position.y = Math.sin(drop.bobOffset) * 0.1;
+                }
+
+                const distToPlayer = drop.mesh.position.distanceTo(this.playerPos);
+                if (distToPlayer < 2.5 && elapsed > 600) {
+                    drop.isPickingUp = true;
+                }
+            }
+        }
+    }
+
+    private triggerItemPickup(type: string | BlockType): void {
+        SoundManager.playPickupSound();
+        this.socket.send(JSON.stringify({
+            type: MessageType.C_CHAT,
+            payload: { text: `/give ${type} 1` }
+        }));
+    }
+
     private loop(timestamp: number): void {
+        if (!this.active) return;
         requestAnimationFrame((t) => this.loop(t));
 
         const now = Date.now();
@@ -271,6 +416,18 @@ export class GameClient {
 
         // 1. Process local movement controls & client-side physics prediction
         this.updatePlayerMovement(dt);
+
+        // Sync active held item
+        const activeItem = this.hotbarItems[this.input.activeHotbarSlot];
+        this.renderer.updateHeldItem(activeItem);
+
+        // Trigger swing on left/right click if pointer is locked
+        if (this.input.isPointerLocked && (this.input.leftClicked || this.input.rightClicked)) {
+            this.renderer.triggerSwing();
+        }
+
+        // Update first person hand/item animations
+        this.renderer.updateFirstPersonAnimation(dt, this.input.cameraMode);
 
         // 2. Perform camera alignment and renderer update
         const headHeight = (this.input.keys["ShiftLeft"] && this.mode === "survival") ? 1.25 : 1.6;
@@ -346,6 +503,9 @@ export class GameClient {
 
         // 4. Update weather particles
         this.renderer.updateWeather(this.playerPos, dt);
+
+        // Update 3D floating item drops (bobbing, spinning, magnetization, pickup)
+        this.updateItemDrops(dt);
 
         // 5. Send state replication updates to the server (50ms interval)
         this.timeSinceLastUpdate += dt;
@@ -507,6 +667,20 @@ export class GameClient {
                     }));
                 }
             }
+
+            // Trigger footstep sounds
+            const horizSpeed = Math.sqrt(this.playerVel.x * this.playerVel.x + this.playerVel.z * this.playerVel.z);
+            if (horizSpeed > 0.1) {
+                this.stepDistance += horizSpeed * dt;
+                if (this.stepDistance >= 1.6) {
+                    this.stepDistance = 0;
+                    const bx = Math.floor(this.playerPos.x);
+                    const by = Math.floor(this.playerPos.y - 0.1);
+                    const bz = Math.floor(this.playerPos.z);
+                    const underBlock = this.getBlock(bx, by, bz);
+                    SoundManager.playFootstepSound(underBlock);
+                }
+            }
         } else if (res.newVelocity.y === 0 && this.playerVel.y > 0) {
             // Hit ceiling
             this.playerVel.y = -0.1;
@@ -562,8 +736,8 @@ export class GameClient {
 
             // Left Click to Break Voxel
             if (this.input.leftClicked) {
-                this.renderer.spawnBlockParticles(hPos, this.getBlock(hit.voxel.x, hit.voxel.y, hit.voxel.z));
-                SoundManager.playBlockBreakSound();
+                this.renderer.spawnBlockParticles(hPos, targetBlock);
+                SoundManager.playBlockBreakSound(targetBlock);
                 this.socket.send(JSON.stringify({
                     type: MessageType.C_BLOCK_EDIT,
                     payload: { x: hit.voxel.x, y: hit.voxel.y, z: hit.voxel.z, blockType: BlockType.AIR }
@@ -574,17 +748,23 @@ export class GameClient {
             if (this.input.rightClicked) {
                 if (targetBlock === BlockType.CRAFTING_TABLE) {
                     // Open crafting table UI container
-                    this.inventoryUI.show("crafting", this.fullInventory, {
+                    this.activeContainer = "crafting";
+                    this.containerState = {
                         craftingGrid: new Array(9).fill(null),
                         resultItem: null
-                    });
+                    };
                     this.input.showInventory = true;
+                    this.lastShowInventory = true;
+                    this.inventoryUI.show("crafting", this.fullInventory, this.containerState, false);
                     document.exitPointerLock();
                 } else if (targetBlock === BlockType.FURNACE) {
-                    this.inventoryUI.show("furnace", this.fullInventory, {
+                    this.activeContainer = "furnace";
+                    this.containerState = {
                         inputSlot: null, fuelSlot: null, outputSlot: null, isBurning: false
-                    });
+                    };
                     this.input.showInventory = true;
+                    this.lastShowInventory = true;
+                    this.inventoryUI.show("furnace", this.fullInventory, this.containerState, false);
                     document.exitPointerLock();
                 } else {
                     const activeItem = this.hotbarItems[this.input.activeHotbarSlot];
@@ -619,7 +799,7 @@ export class GameClient {
                             );
 
                             if (!blockAABB.intersectsBox(playerAABB)) {
-                                SoundManager.playBlockPlaceSound();
+                                SoundManager.playBlockPlaceSound(activeItem.type);
                                 this.socket.send(JSON.stringify({
                                     type: MessageType.C_BLOCK_EDIT,
                                     payload: { x: placeX, y: placeY, z: placeZ, blockType: activeItem.type }
@@ -639,10 +819,15 @@ export class GameClient {
         this.hud.updateActiveSlot(this.input.activeHotbarSlot);
 
         // Inventory Screens Toggle
-        if (this.input.showInventory) {
-            this.inventoryUI.show("inventory", this.fullInventory);
-        } else {
-            this.inventoryUI.hide();
+        if (this.input.showInventory !== this.lastShowInventory) {
+            this.lastShowInventory = this.input.showInventory;
+            if (this.input.showInventory) {
+                this.inventoryUI.show(this.activeContainer, this.fullInventory, this.containerState, this.mode === "creative");
+            } else {
+                this.inventoryUI.hide();
+                this.activeContainer = "inventory";
+                this.containerState = null;
+            }
         }
 
         // Chat Box input toggle
@@ -670,7 +855,7 @@ export class GameClient {
     }
 
     private sendPlayerMove(): void {
-        if (this.socket.readyState === WebSocket.OPEN && this.playerId) {
+        if (this.socket.readyState === 1 && this.playerId) { // 1 = OPEN
             this.socket.send(JSON.stringify({
                 type: MessageType.C_MOVE,
                 payload: {
@@ -684,6 +869,37 @@ export class GameClient {
                     vz: this.playerVel.z
                 }
             }));
+        }
+    }
+
+    destroy(): void {
+        this.active = false;
+        document.removeEventListener("mousemove", this.clientMouseMoveHandler);
+        if (this.socket) {
+            this.socket.onclose = null;
+            this.socket.close();
+        }
+        // Dispose ThreeJS meshes
+        for (const [_, meshes] of this.chunkMeshes) {
+            for (const mesh of meshes) {
+                this.renderer.scene.remove(mesh);
+                mesh.geometry.dispose();
+            }
+        }
+        this.chunkMeshes.clear();
+        this.loadedChunks.clear();
+
+        if (this.renderer) {
+            this.renderer.dispose();
+        }
+        if (this.input) {
+            this.input.destroy();
+        }
+        if (this.hud) {
+            this.hud.destroy();
+        }
+        if (this.inventoryUI) {
+            this.inventoryUI.destroy();
         }
     }
 }

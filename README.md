@@ -57,13 +57,25 @@ Lights are packed into 4-bit nibbles of a single byte (`(Skylight << 4) | Blockl
 ### 🏃 Swept AABB Physics sliding
 * Custom collision detection resolves overlapping entity boxes axis-by-axis, allowing players and mobs to slide smoothly along walls and corners without clipping or falling through chunk boundaries.
 
+### 🎨 Resolution-Aware Textures & Procedural Repainting
+* **Dynamic Atlas Cropping**: Supports high-definition texture packs (including Roundista 128x). The inventory and hotbar systems calculate exact sprite crops directly from the loaded `atlas.png` sheet using resolution-aware CSS mappings, replacing flat placeholder boxes with authentic pixel-art previews.
+* **On-the-Fly Tool Painter**: To prevent loaded texture sheets from drawing blank or black items, the engine procedurally generates 3D tool models (swords, pickaxes, shovels) dynamically using nearest-neighbor scaling. Tools are repainted over the texture pack's blank rows at startup.
+
+### 🗂️ Scrollable Creative Catalog
+* **Creative Mode Overlay**: Incorporates a scrollable item catalog displaying stacks of 64 for all block and tool types.
+* **Ghost Cursor & Container Actions**: Players can click to pick up items with a virtual cursor and drag or place them directly into survival inventory/hotbar slots, fully synchronized with the authoritative server loop.
+* **Flicker-Free Render boundaries**: Prevents expensive 60 FPS redraws by tracking inventory/container state transitions, ensuring smooth mouse input and zero visual flicker.
+
 ---
 
 ## 🗺️ Dimensions & Biomes
 
 Explore three distinct dimensions, each generated procedurally using deterministic fBm noise values:
 
-1. **Overworld**: Consists of biomes including flat **Plains**, rolling **Forests**, dunes **Deserts**, massive snowy **Mountains**, and deep **Oceans** with automatic underwater breathing bubble overlays.
+1. **Overworld**: Consists of multiple biomes including flat **Plains**, rolling **Forests**, dunes **Deserts**, massive snowy **Mountains**, and deep **Oceans** with automatic underwater breathing bubble overlays. Features natural decorations:
+   - **Beaches**: Sandy shorelines procedurally flanking water bodies at sea level.
+   - **Desert Cacti**: Cacti columns (2-3 blocks tall) generated on sand surfaces.
+   - **Wildflowers & Grass**: Scattered red poppies and tall grass texturing the surface of plains and forest biomes.
 2. **Nether Realm**: A hellish cavern dimension with soul sand beds, netherrack ceilings, and vast lava oceans.
 3. **Void Realm (The End)**: A central floating island constructed of end stone, surrounded by dark obsidian pillars and a bottomless void.
 
@@ -127,11 +139,11 @@ A complete redstone-like wire circuit simulator:
 
 ## 🎵 Sound Synthesis Engine
 
-No external mp3/wav audio assets! Stonecraft synthesizes classic 8-bit sound effects in real-time using the browser's native **Web Audio API**:
-* Block breaking and block placement sound effects
-* Eating crunch sound effects with pitch modulation
-* Zombie groans, creeper fuses, skeleton arrow shots
-* Rain ambience and thunder claps
+No external mp3/wav audio assets! Stonecraft synthesizes classic 8-bit & organic, physics-aligned sound effects in real-time using the browser's native **Web Audio API**:
+* **BiquadFilter Noise Synthesizer**: Generates organic sounds using short, filtered white noise buffers. Wood block thumps use bandpass filters; grass/leaves rustling uses highpass sweeps; stone/dirt crunches use lowpass sweeps layered with oscillator fracture cracks.
+* **Physics-Driven Footsteps**: Evaluates the block directly under the player's feet and triggers footsteps every 1.6 meters traveled on the ground.
+* **Physical Event Synthesis**: Food eating triggers a sequence of 3 rapid bandpass crunches, damage plays a low pitch-decay grunt, and items pop into the inventory with bubble synthesis.
+* **Ambient Sounds**: Rain ambience, thunder claps, zombie groans, creeper fuses, and skeleton arrow shots.
 
 ---
 
@@ -177,6 +189,7 @@ npm start
   * `Right Click`: Place active hotbar block, flip levers, open chests/crafting tables/furnaces, or eat food.
 * **Menus & Views**:
   * `E`: Open/Close Inventory, Crafting, and stats.
+  * `F5`: Cycle camera perspectives (starts in **Third Person Back** view by default, cycles to Third Person Front, and First Person view).
   * `1` to `9` / `Scroll Wheel`: Change active hotbar slot.
   * `T`: Open chat log. Type `/` to enter console commands (e.g. `/gamemode creative`, `/tp x y z`, `/time set day`, `/give coal 64`).
 

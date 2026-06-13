@@ -10,7 +10,7 @@ export interface MeshData {
     uvs: number[];
 }
 
-function getTileCoords(blockType: BlockType, faceName: string): { tx: number; ty: number } {
+export function getTileCoords(blockType: BlockType, faceName: string): { tx: number; ty: number } {
     switch (blockType) {
         case BlockType.GRASS:
             if (faceName === "py") return { tx: 0, ty: 0 }; // top
@@ -81,6 +81,10 @@ function getTileCoords(blockType: BlockType, faceName: string): { tx: number; ty
             return { tx: 13, ty: 2 };
         case BlockType.ICE:
             return { tx: 14, ty: 2 };
+        case BlockType.TALL_GRASS:
+            return { tx: 11, ty: 0 };
+        case BlockType.POPPY:
+            return { tx: 14, ty: 3 };
             
         case BlockType.WHEAT_CROPS:
             return { tx: 13, ty: 3 };

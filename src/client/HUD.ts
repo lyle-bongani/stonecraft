@@ -1,6 +1,9 @@
 // src/client/HUD.ts
 
 import { BlockType } from "../common/Blocks";
+import { getTileCoords } from "./ChunkGeometry";
+import { TextureAtlasGenerator } from "./TextureAtlas";
+import { ItemType } from "../common/Recipes";
 
 export class HUD {
     private container: HTMLDivElement;
@@ -431,6 +434,7 @@ export class HUD {
      * Updates hotbar inventory previews
      */
     updateHotbarItems(items: Array<{ type: string | BlockType; count: number } | null>): void {
+        const res = localStorage.getItem("stonecraft_resolution") || "128x";
         for (let i = 0; i < 9; i++) {
             const item = items[i];
             const cell = this.hotbarCells[i];
@@ -438,25 +442,22 @@ export class HUD {
             const count = cell.querySelector(".count") as HTMLDivElement;
 
             if (item) {
-                // Colored square proxying the block icon texture
                 preview.style.display = "block";
+                
+                let coords;
                 if (typeof item.type === "number") {
-                    // It's a block, use block color
-                    const blockColors = [
-                        "transparent", "#888", "#b88a64", "#5d8a3b", "#e9dd98", // sand
-                        "#736f6d", "#7c5c43", "#3d643d", "#d1efff", // glass
-                        "#444", "#ccc", "#00d7ff", "#ff3b3b" // diamond, redstone
-                    ];
-                    const c = blockColors[item.type] || "#888";
-                    preview.style.backgroundColor = c;
-                    preview.style.borderRadius = "4px";
-                    preview.style.border = "1px solid rgba(255,255,255,0.2)";
+                    coords = getTileCoords(item.type, "side");
                 } else {
-                    // Tool item
-                    preview.style.backgroundColor = "#c5a059";
-                    preview.style.borderRadius = "50%";
-                    preview.style.border = "none";
+                    coords = TextureAtlasGenerator.getItemTileCoords(item.type);
                 }
+
+                preview.style.backgroundImage = `url('/resourcepack/${res}/atlas.png')`;
+                preview.style.backgroundSize = "1600% 1600%";
+                preview.style.backgroundPosition = `${(coords.tx / 15) * 100}% ${(coords.ty / 15) * 100}%`;
+                preview.style.backgroundColor = "transparent";
+                preview.style.border = "none";
+                preview.style.borderRadius = "0";
+                
                 count.textContent = item.count > 1 ? item.count.toString() : "";
             } else {
                 preview.style.display = "none";
@@ -604,6 +605,12 @@ export class HUD {
                 bubble.style.opacity = "0.2";
             }
             this.bubbleContainer.appendChild(bubble);
+        }
+    }
+
+    destroy(): void {
+        if (this.container && this.container.parentNode) {
+            this.container.parentNode.removeChild(this.container);
         }
     }
 }

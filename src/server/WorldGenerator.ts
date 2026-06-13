@@ -155,8 +155,9 @@ export class WorldGenerator {
                     blocks[idx] = BlockType.SAND;
                 } else if (biome === BiomeType.DESERT) {
                     blocks[idx] = BlockType.SAND;
+                } else if (y <= this.seaLevel + 1) {
+                    blocks[idx] = BlockType.SAND; // Sand beaches near water
                 } else if (biome === BiomeType.MOUNTAINS) {
-                    blocks[idx] = y > 95 ? BlockType.GLASS : BlockType.GRASS; // Snow peaks (we'll color glass white/blue or use snow later)
                     if (y > 95) {
                         blocks[idx] = BlockType.STONE; // Stone tops
                     } else {
@@ -167,9 +168,7 @@ export class WorldGenerator {
                 }
             } else if (y > surfaceY - 4) {
                 // Soil layers
-                if (biome === BiomeType.DESERT) {
-                    blocks[idx] = BlockType.SAND;
-                } else if (biome === BiomeType.OCEAN) {
+                if (biome === BiomeType.DESERT || biome === BiomeType.OCEAN || surfaceY <= this.seaLevel + 1) {
                     blocks[idx] = BlockType.SAND;
                 } else {
                     blocks[idx] = BlockType.DIRT;
@@ -293,31 +292,46 @@ export class WorldGenerator {
     ): void {
         if (dimension !== "overworld") return;
 
-        // Tree placement algorithm. Look for trees in a grid.
-        // We evaluate a pseudo-random hash based on coordinate.
         for (let lx = 0; lx < 16; lx++) {
             for (let lz = 0; lz < 16; lz++) {
                 const wx = chunkX * 16 + lx;
                 const wz = chunkZ * 16 + lz;
 
                 const biome = this.getBiome(wx, wz);
-                if (biome === BiomeType.DESERT || biome === BiomeType.OCEAN) continue;
-
-                // Probability of a tree spawning
-                let spawnChance = 0.01; // Plains
-                if (biome === BiomeType.FOREST) spawnChance = 0.08;
+                if (biome === BiomeType.OCEAN) continue;
 
                 // Hash coordinates deterministically
-                const hash = (Math.sin(wx * 12.9898 + wz * 78.233) * 43758.5453) % 1;
-                const spawn = Math.abs(hash) < spawnChance;
+                const hash = Math.abs((Math.sin(wx * 12.9898 + wz * 78.233) * 43758.5453) % 1);
 
-                if (spawn) {
-                    // Find surface height
-                    const surfaceY = this.getSurfaceHeight(wx, wz, biome);
-                    const blockAtSurface = getBlock(wx, surfaceY, wz);
+                const surfaceY = this.getSurfaceHeight(wx, wz, biome);
+                const blockAtSurface = getBlock(wx, surfaceY, wz);
 
-                    if (blockAtSurface === BlockType.GRASS) {
+                if (biome === BiomeType.DESERT) {
+                    // Spawn Cactus (1.2% chance) on sand
+                    if (blockAtSurface === BlockType.SAND) {
+                        if (hash < 0.012) {
+                            const cactusHeight = 2 + Math.floor(hash * 100) % 2; // height 2 or 3
+                            for (let h = 0; h < cactusHeight; h++) {
+                                setBlock(wx, surfaceY + 1 + h, wz, BlockType.CACTUS);
+                            }
+                        }
+                    }
+                    continue;
+                }
+
+                // --- PLAINS, FOREST, MOUNTAINS ---
+                if (blockAtSurface === BlockType.GRASS) {
+                    let treeChance = 0.01;
+                    if (biome === BiomeType.FOREST) treeChance = 0.08;
+
+                    if (hash < treeChance) {
                         this.generateTree(wx, surfaceY + 1, wz, setBlock);
+                    } else if (hash < treeChance + 0.08) {
+                        // Spawn Tall Grass (8% chance)
+                        setBlock(wx, surfaceY + 1, wz, BlockType.TALL_GRASS);
+                    } else if (hash < treeChance + 0.095) {
+                        // Spawn Poppy (1.5% chance)
+                        setBlock(wx, surfaceY + 1, wz, BlockType.POPPY);
                     }
                 }
             }

@@ -2,6 +2,10 @@
 
 import { WebSocketServer } from "ws";
 import { GameServer } from "./GameServer";
+import { DiskStorageDriver } from "./DiskStorageDriver";
+import { setStorageDriver } from "./SaveSystem";
+
+setStorageDriver(new DiskStorageDriver());
 
 const PORT = parseInt(process.env.PORT || "8080", 10);
 

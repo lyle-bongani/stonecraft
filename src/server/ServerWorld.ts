@@ -30,10 +30,10 @@ export class ServerWorld {
     public maxHeight = 128;
     public dimension: "overworld" | "nether" | "end" = "overworld";
 
-    constructor(dimension: "overworld" | "nether" | "end" = "overworld", seed: string = "stonecraft") {
+    constructor(dimension: "overworld" | "nether" | "end" = "overworld", worldName: string = "default_world", seed: string = "stonecraft") {
         this.dimension = dimension;
         this.generator = new WorldGenerator(seed);
-        this.saveSystem = new SaveSystem(`world_${dimension}`);
+        this.saveSystem = new SaveSystem(worldName);
 
         // Setup Redstone System callbacks
         this.redstone = new RedstoneSystem(
@@ -52,14 +52,14 @@ export class ServerWorld {
     /**
      * Retrieves or generates a chunk
      */
-    getOrLoadChunk(cx: number, cz: number): ChunkData {
+    async getOrLoadChunk(cx: number, cz: number): Promise<ChunkData> {
         const key = this.getChunkKey(cx, cz);
         if (this.chunks.has(key)) {
             return this.chunks.get(key)!;
         }
 
-        // Try load from disk
-        const loaded = this.saveSystem.loadChunk(cx, cz, this.dimension);
+        // Try load from disk/storage
+        const loaded = await this.saveSystem.loadChunk(cx, cz, this.dimension);
         if (loaded) {
             const chunk = new ChunkData(cx, cz, this.maxHeight);
             chunk.blocks = loaded.blocks;
@@ -90,8 +90,8 @@ export class ServerWorld {
             this.dimension
         );
 
-        // Save new chunk to disk
-        this.saveSystem.saveChunk(cx, cz, this.dimension, chunk.blocks, chunk.light);
+        // Save new chunk to disk/storage
+        await this.saveSystem.saveChunk(cx, cz, this.dimension, chunk.blocks, chunk.light);
 
         return chunk;
     }
@@ -187,7 +187,9 @@ export class ServerWorld {
         if (!this.isValidCoord(x, y, z)) return;
         const cx = Math.floor(x / 16);
         const cz = Math.floor(z / 16);
-        const chunk = this.getOrLoadChunk(cx, cz);
+        const key = this.getChunkKey(cx, cz);
+        const chunk = this.chunks.get(key);
+        if (!chunk) return;
 
         const lx = ((x % 16) + 16) % 16;
         const lz = ((z % 16) + 16) % 16;
@@ -289,8 +291,11 @@ export class ServerWorld {
         // 4. Save chunk containing changes to disk
         const cx = Math.floor(x / 16);
         const cz = Math.floor(z / 16);
-        const chunk = this.getOrLoadChunk(cx, cz);
-        this.saveSystem.saveChunk(cx, cz, this.dimension, chunk.blocks, chunk.light);
+        const key = this.getChunkKey(cx, cz);
+        const chunk = this.chunks.get(key);
+        if (chunk) {
+            this.saveSystem.saveChunk(cx, cz, this.dimension, chunk.blocks, chunk.light);
+        }
     }
 
     /**
@@ -406,11 +411,11 @@ export class ServerWorld {
     /**
      * Saves all active chunks to disk
      */
-    saveAll(): void {
+    async saveAll(): Promise<void> {
         for (const [_, chunk] of this.chunks) {
-            this.saveSystem.saveChunk(chunk.x, chunk.z, this.dimension, chunk.blocks, chunk.light);
+            await this.saveSystem.saveChunk(chunk.x, chunk.z, this.dimension, chunk.blocks, chunk.light);
         }
-        this.saveSystem.saveWorldMeta({
+        await this.saveSystem.saveWorldMeta({
             dimension: this.dimension,
             saveTime: Date.now()
         });

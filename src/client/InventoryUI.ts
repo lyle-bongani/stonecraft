@@ -2,14 +2,91 @@
 
 import { BlockType } from "../common/Blocks";
 import { InventoryItem, ItemType } from "../common/Recipes";
+import { getTileCoords } from "./ChunkGeometry";
+import { TextureAtlasGenerator } from "./TextureAtlas";
+
+const creativeItems: Array<{ type: string | BlockType; count: number }> = [
+    // Blocks
+    { type: BlockType.GRASS, count: 64 },
+    { type: BlockType.DIRT, count: 64 },
+    { type: BlockType.STONE, count: 64 },
+    { type: BlockType.COBBLESTONE, count: 64 },
+    { type: BlockType.PLANKS, count: 64 },
+    { type: BlockType.SAND, count: 64 },
+    { type: BlockType.GRAVEL, count: 64 },
+    { type: BlockType.SANDSTONE, count: 64 },
+    { type: BlockType.OAK_LOG, count: 64 },
+    { type: BlockType.OAK_LEAVES, count: 64 },
+    { type: BlockType.GLASS, count: 64 },
+    { type: BlockType.BRICKS, count: 64 },
+    { type: BlockType.STONE_BRICKS, count: 64 },
+    { type: BlockType.CLAY, count: 64 },
+    { type: BlockType.SNOW, count: 64 },
+    { type: BlockType.ICE, count: 64 },
+    { type: BlockType.OBSIDIAN, count: 64 },
+    { type: BlockType.GLOWSTONE, count: 64 },
+    { type: BlockType.NETHERRACK, count: 64 },
+    { type: BlockType.END_STONE, count: 64 },
+    { type: BlockType.CACTUS, count: 64 },
+    { type: BlockType.TALL_GRASS, count: 64 },
+    { type: BlockType.POPPY, count: 64 },
+    
+    // Ores
+    { type: BlockType.COAL_ORE, count: 64 },
+    { type: BlockType.IRON_ORE, count: 64 },
+    { type: BlockType.GOLD_ORE, count: 64 },
+    { type: BlockType.REDSTONE_ORE, count: 64 },
+    { type: BlockType.DIAMOND_ORE, count: 64 },
+    { type: BlockType.EMERALD_ORE, count: 64 },
+    
+    // Interactive / Redstone
+    { type: BlockType.CRAFTING_TABLE, count: 64 },
+    { type: BlockType.FURNACE, count: 64 },
+    { type: BlockType.CHEST, count: 64 },
+    { type: BlockType.REDSTONE_LAMP, count: 64 },
+    { type: BlockType.REDSTONE_TORCH, count: 64 },
+    { type: BlockType.REDSTONE_WIRE, count: 64 },
+    { type: BlockType.REPEATER, count: 64 },
+    { type: BlockType.LEVER, count: 64 },
+    { type: BlockType.PISTON, count: 64 },
+    { type: BlockType.STICKY_PISTON, count: 64 },
+    { type: BlockType.WATER, count: 64 },
+    { type: BlockType.LAVA, count: 64 },
+    { type: BlockType.BEDROCK, count: 64 },
+
+    // Tools
+    { type: "diamond_pickaxe", count: 1 },
+    { type: "iron_pickaxe", count: 1 },
+    { type: "stone_pickaxe", count: 1 },
+    { type: "wood_pickaxe", count: 1 },
+    { type: "gold_pickaxe", count: 1 },
+    { type: "diamond_sword", count: 1 },
+    { type: "iron_sword", count: 1 },
+    { type: "stone_sword", count: 1 },
+    { type: "wood_sword", count: 1 },
+    { type: "gold_sword", count: 1 },
+
+    // Items / Materials
+    { type: "diamond", count: 64 },
+    { type: "iron_ingot", count: 64 },
+    { type: "gold_ingot", count: 64 },
+    { type: "coal", count: 64 },
+    { type: "redstone_dust", count: 64 },
+    { type: "stick", count: 64 },
+    { type: "apple", count: 64 },
+    { type: "bread", count: 64 }
+];
+
 
 export class InventoryUI {
     private overlay: HTMLDivElement;
     private container: HTMLDivElement;
     private activeContainerId: "inventory" | "crafting" | "furnace" | "brewing" | "chest" = "inventory";
+    private isCreative: boolean = false;
 
     private heldItem: InventoryItem | null = null;
     private heldItemElement!: HTMLDivElement;
+    private mouseMoveHandler!: (e: MouseEvent) => void;
 
     // Callbacks
     private onActionCallback: (action: string, slotIndex: number, containerId: string, amount?: number) => void = () => {};
@@ -38,12 +115,13 @@ export class InventoryUI {
         this.heldItemElement.style.zIndex = "9999";
         document.body.appendChild(this.heldItemElement);
 
-        document.addEventListener("mousemove", (e) => {
+        this.mouseMoveHandler = (e: MouseEvent) => {
             if (this.heldItem) {
                 this.heldItemElement.style.left = `${e.clientX + 8}px`;
                 this.heldItemElement.style.top = `${e.clientY + 8}px`;
             }
-        });
+        };
+        document.addEventListener("mousemove", this.mouseMoveHandler);
     }
 
     private setupStyles(): void {
@@ -74,6 +152,28 @@ export class InventoryUI {
                 gap: 20px;
                 color: #fff;
                 font-family: 'Outfit', sans-serif;
+            }
+            .creative-scroll-container {
+                max-height: 250px;
+                overflow-y: auto;
+                padding-right: 8px;
+                display: grid;
+                grid-template-columns: repeat(9, 48px);
+                gap: 6px;
+            }
+            .creative-scroll-container::-webkit-scrollbar {
+                width: 6px;
+            }
+            .creative-scroll-container::-webkit-scrollbar-track {
+                background: rgba(255,255,255,0.02);
+                border-radius: 4px;
+            }
+            .creative-scroll-container::-webkit-scrollbar-thumb {
+                background: rgba(255,255,255,0.15);
+                border-radius: 4px;
+            }
+            .creative-scroll-container::-webkit-scrollbar-thumb:hover {
+                background: rgba(255,255,255,0.3);
             }
             .inventory-section-title {
                 font-size: 14px;
@@ -182,9 +282,11 @@ export class InventoryUI {
     show(
         containerId: "inventory" | "crafting" | "furnace" | "brewing" | "chest",
         inventory: Array<{ type: string | BlockType; count: number } | null>,
-        containerState?: any
+        containerState?: any,
+        isCreative: boolean = false
     ): void {
         this.activeContainerId = containerId;
+        this.isCreative = isCreative;
         this.overlay.style.display = "flex";
         this.render(inventory, containerState);
     }
@@ -201,13 +303,28 @@ export class InventoryUI {
     ): void {
         this.container.innerHTML = "";
 
-        // 1. Render upper container depending on ID
-        if (this.activeContainerId === "crafting") {
-            this.renderCraftingGrid(containerState);
-        } else if (this.activeContainerId === "furnace") {
-            this.renderFurnaceGrid(containerState);
-        } else if (this.activeContainerId === "chest") {
-            this.renderChestGrid(containerState);
+        if (this.isCreative) {
+            // Render Creative Catalog section
+            const catalogTitle = document.createElement("div");
+            catalogTitle.className = "inventory-section-title";
+            catalogTitle.textContent = "Creative Items Catalog";
+            this.container.appendChild(catalogTitle);
+
+            const catalogContainer = document.createElement("div");
+            catalogContainer.className = "creative-scroll-container";
+            for (const item of creativeItems) {
+                catalogContainer.appendChild(this.createCreativeSlotElement(item));
+            }
+            this.container.appendChild(catalogContainer);
+        } else {
+            // 1. Render upper container depending on ID
+            if (this.activeContainerId === "crafting") {
+                this.renderCraftingGrid(containerState);
+            } else if (this.activeContainerId === "furnace") {
+                this.renderFurnaceGrid(containerState);
+            } else if (this.activeContainerId === "chest") {
+                this.renderChestGrid(containerState);
+            }
         }
 
         // 2. Render normal Player Inventory
@@ -265,20 +382,44 @@ export class InventoryUI {
         return slot;
     }
 
-    private styleSlotItemElement(el: HTMLDivElement, type: ItemType): void {
+    private getTileCoordsForInventory(type: ItemType): { tx: number; ty: number } {
         if (typeof type === "number") {
-            const blockColors = [
-                "transparent", "#888", "#b88a64", "#5d8a3b", "#e9dd98", // sand
-                "#736f6d", "#7c5c43", "#3d643d", "#d1efff", // glass
-                "#444", "#ccc", "#00d7ff", "#ff3b3b" // diamond, redstone
-            ];
-            const c = blockColors[type] || "#888";
-            el.style.backgroundColor = c;
-            el.style.border = "1px solid rgba(255,255,255,0.2)";
+            return getTileCoords(type, "side");
         } else {
-            el.style.backgroundColor = "#c5a059";
-            el.style.borderRadius = "50%";
+            return TextureAtlasGenerator.getItemTileCoords(type);
         }
+    }
+
+    private styleSlotItemElement(el: HTMLDivElement, type: ItemType): void {
+        const res = localStorage.getItem("stonecraft_resolution") || "128x";
+        const coords = this.getTileCoordsForInventory(type);
+
+        el.style.backgroundImage = `url('/resourcepack/${res}/atlas.png')`;
+        el.style.backgroundSize = "1600% 1600%";
+        el.style.backgroundPosition = `${(coords.tx / 15) * 100}% ${(coords.ty / 15) * 100}%`;
+        el.style.backgroundColor = "transparent";
+        el.style.border = "none";
+        el.style.borderRadius = "0";
+    }
+
+    private createCreativeSlotElement(item: { type: string | BlockType; count: number }): HTMLDivElement {
+        const slot = document.createElement("div");
+        slot.className = "inventory-slot";
+
+        const el = document.createElement("div");
+        el.className = "slot-item";
+        this.styleSlotItemElement(el, item.type);
+
+        slot.appendChild(el);
+
+        slot.addEventListener("mousedown", (e) => {
+            e.preventDefault();
+            this.heldItem = { type: item.type, count: item.count };
+            this.onActionCallback("creative_take", 0, item.type.toString(), item.count);
+            this.updateHeldGhost();
+        });
+
+        return slot;
     }
 
     private handleSlotClick(containerId: string, slotIndex: number, item: any | null, rightClick: boolean): void {
@@ -409,5 +550,15 @@ export class InventoryUI {
         }
 
         this.container.appendChild(chestGrid);
+    }
+
+    destroy(): void {
+        document.removeEventListener("mousemove", this.mouseMoveHandler);
+        if (this.overlay && this.overlay.parentNode) {
+            this.overlay.parentNode.removeChild(this.overlay);
+        }
+        if (this.heldItemElement && this.heldItemElement.parentNode) {
+            this.heldItemElement.parentNode.removeChild(this.heldItemElement);
+        }
     }
 }

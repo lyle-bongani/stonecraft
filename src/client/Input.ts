@@ -11,28 +11,39 @@ export class InputManager {
     public showChat = false;
     
     // Advanced views
-    public cameraMode = 0; // 0 = First Person, 1 = Third Person Back, 2 = Third Person Front
+    public cameraMode = 1; // 0 = First Person, 1 = Third Person Back, 2 = Third Person Front
     public showDebug = false;
+
+    private eventListeners: Array<{ element: EventTarget; type: string; listener: EventListenerOrEventListenerObject }> = [];
 
     constructor(private canvasElement: HTMLCanvasElement) {
         this.bindEvents();
     }
 
+    private addManagedListener(element: EventTarget, type: string, listener: EventListenerOrEventListenerObject): void {
+        element.addEventListener(type, listener);
+        this.eventListeners.push({ element, type, listener });
+    }
+
     private bindEvents(): void {
-        // Pointer Lock
-        this.canvasElement.addEventListener("click", () => {
+        // Pointer Lock click on canvas
+        const canvasClick = () => {
             if (!this.showInventory && !this.showChat) {
                 this.canvasElement.requestPointerLock();
             }
-        });
+        };
+        this.addManagedListener(this.canvasElement, "click", canvasClick);
 
-        document.addEventListener("pointerlockchange", () => {
+        // Pointer Lock change
+        const pointerLockChange = () => {
             this.isPointerLocked = document.pointerLockElement === this.canvasElement;
-        });
+        };
+        this.addManagedListener(document, "pointerlockchange", pointerLockChange);
 
         // Key Down
-        document.addEventListener("keydown", (e) => {
-            const code = e.code;
+        const keyDown = (e: Event) => {
+            const ev = e as KeyboardEvent;
+            const code = ev.code;
 
             // Typing inside chat
             if (this.showChat) {
@@ -42,15 +53,15 @@ export class InputManager {
                 return;
             }
 
-            if (e.key === "F3") {
+            if (ev.key === "F3") {
                 this.showDebug = !this.showDebug;
-                e.preventDefault();
+                ev.preventDefault();
                 return;
             }
 
-            if (e.key === "F5") {
+            if (ev.key === "F5") {
                 this.cameraMode = (this.cameraMode + 1) % 3;
-                e.preventDefault();
+                ev.preventDefault();
                 return;
             }
 
@@ -67,7 +78,7 @@ export class InputManager {
             if (code === "KeyT" && !this.showInventory) {
                 this.showChat = true;
                 document.exitPointerLock();
-                e.preventDefault();
+                ev.preventDefault();
                 return;
             }
 
@@ -79,35 +90,44 @@ export class InputManager {
             this.keys[code] = true;
 
             // Hotbar selection
-            if (e.key >= "1" && e.key <= "9") {
-                this.activeHotbarSlot = parseInt(e.key) - 1;
+            if (ev.key >= "1" && ev.key <= "9") {
+                this.activeHotbarSlot = parseInt(ev.key) - 1;
             }
-        });
+        };
+        this.addManagedListener(document, "keydown", keyDown);
 
         // Key Up
-        document.addEventListener("keyup", (e) => {
-            this.keys[e.code] = false;
-        });
+        const keyUp = (e: Event) => {
+            const ev = e as KeyboardEvent;
+            this.keys[ev.code] = false;
+        };
+        this.addManagedListener(document, "keyup", keyUp);
 
         // Mouse clicks
-        document.addEventListener("mousedown", (e) => {
+        const mouseDown = (e: Event) => {
+            const ev = e as MouseEvent;
             if (!this.isPointerLocked) return;
-            if (e.button === 0) this.leftClicked = true;
-            if (e.button === 2) this.rightClicked = true;
-        });
+            if (ev.button === 0) this.leftClicked = true;
+            if (ev.button === 2) this.rightClicked = true;
+        };
+        this.addManagedListener(document, "mousedown", mouseDown);
 
-        document.addEventListener("mouseup", (e) => {
-            if (e.button === 0) this.leftClicked = false;
-            if (e.button === 2) this.rightClicked = false;
-        });
+        const mouseUp = (e: Event) => {
+            const ev = e as MouseEvent;
+            if (ev.button === 0) this.leftClicked = false;
+            if (ev.button === 2) this.rightClicked = false;
+        };
+        this.addManagedListener(document, "mouseup", mouseUp);
 
         // Scroll wheel
-        document.addEventListener("wheel", (e) => {
+        const wheel = (e: Event) => {
+            const ev = e as WheelEvent;
             if (!this.isPointerLocked) return;
-            this.mouseWheelDelta = Math.sign(e.deltaY);
+            this.mouseWheelDelta = Math.sign(ev.deltaY);
             this.activeHotbarSlot = (this.activeHotbarSlot + this.mouseWheelDelta) % 9;
             if (this.activeHotbarSlot < 0) this.activeHotbarSlot += 9;
-        });
+        };
+        this.addManagedListener(document, "wheel", wheel);
     }
 
     /**
@@ -117,5 +137,18 @@ export class InputManager {
         this.leftClicked = false;
         this.rightClicked = false;
         this.mouseWheelDelta = 0;
+    }
+
+    /**
+     * Cleans up all event listeners and exits pointer lock
+     */
+    destroy(): void {
+        for (const managed of this.eventListeners) {
+            managed.element.removeEventListener(managed.type, managed.listener);
+        }
+        this.eventListeners = [];
+        if (document.pointerLockElement === this.canvasElement) {
+            document.exitPointerLock();
+        }
     }
 }

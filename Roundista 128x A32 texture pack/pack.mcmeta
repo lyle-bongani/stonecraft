@@ -1,0 +1,9 @@
+{
+  "pack": {
+    "description": "§6§lSHIVAMZTER.COM\n§7LabPBR - 128x - A32",
+    "pack_format": 69,
+    "min_format": [15, 0],
+    "max_format": [84, 0],
+    "supported_formats": [15, 84]
+  }
+}

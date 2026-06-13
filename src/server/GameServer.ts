@@ -1,6 +1,11 @@
 // src/server/GameServer.ts
 
-import { WebSocket } from "ws";
+import type { WebSocket as WSWebSocket } from "ws";
+export interface ISocket {
+    readyState: number;
+    send(data: string): void;
+    on(event: string, callback: (...args: any[]) => void): void;
+}
 import {
     MessageType,
     NetworkMessage,
@@ -23,7 +28,7 @@ import { ITEMS, InventoryItem, findMatchingRecipe, SMELTING_RECIPES, FUELS, BREW
 interface PlayerSession {
     id: string;
     username: string;
-    socket: WebSocket;
+    socket: ISocket;
     position: Vector3;
     velocity: Vector3;
     yaw: number;
@@ -37,6 +42,7 @@ interface PlayerSession {
     inventory: Array<{ type: string | BlockType; count: number } | null>;
     loadedChunks: Set<string>;
     dead: boolean;
+    heldItem: { type: string | BlockType; count: number } | null;
 
     // Interactive blocks states
     openContainer: "inventory" | "crafting" | "furnace" | "brewing" | "chest" | null;
@@ -64,12 +70,12 @@ export class GameServer {
     private tickCount: number = 0;
     private timer: NodeJS.Timeout | null = null;
 
-    constructor() {
+    constructor(worldName: string = "default_world", seed: string = "stonecraft") {
         // Initialize independent worlds for all dimensions
         this.worlds = {
-            overworld: new ServerWorld("overworld"),
-            nether: new ServerWorld("nether"),
-            end: new ServerWorld("end")
+            overworld: new ServerWorld("overworld", worldName, seed),
+            nether: new ServerWorld("nether", worldName, seed),
+            end: new ServerWorld("end", worldName, seed)
         };
     }
 
@@ -82,15 +88,15 @@ export class GameServer {
         this.spawnInitialMobs();
     }
 
-    stop(): void {
+    async stop(): Promise<void> {
         if (this.timer) clearInterval(this.timer);
         console.log("Saving all dimensions and shutting down...");
-        this.worlds.overworld.saveAll();
-        this.worlds.nether.saveAll();
-        this.worlds.end.saveAll();
+        await this.worlds.overworld.saveAll();
+        await this.worlds.nether.saveAll();
+        await this.worlds.end.saveAll();
     }
 
-    handleConnection(socket: WebSocket): void {
+    handleConnection(socket: ISocket): void {
         const playerId = `player_${Date.now()}_${Math.floor(Math.random() * 1000)}`;
 
         socket.on("message", (messageData: string) => {
@@ -111,7 +117,7 @@ export class GameServer {
         });
     }
 
-    private handleMessage(playerId: string, msg: NetworkMessage, socket: WebSocket): void {
+    private handleMessage(playerId: string, msg: NetworkMessage, socket: ISocket): void {
         const session = this.sessions.get(playerId);
 
         // Safety Rate Limiter Check (anti-spam block edits or chat flooding)
@@ -154,7 +160,7 @@ export class GameServer {
         }
     }
 
-    private handlePlayerJoin(playerId: string, payload: any, socket: WebSocket): void {
+    private handlePlayerJoin(playerId: string, payload: any, socket: ISocket): void {
         const username = payload.username || `Player_${playerId.slice(-4)}`;
         const world = this.worlds.overworld;
         const spawnBiome = world.generator.getBiome(8, 8);
@@ -191,7 +197,8 @@ export class GameServer {
             loadedChunks: new Set(),
             dead: false,
             openContainer: null,
-            craftingGrid: new Array(9).fill(null)
+            craftingGrid: new Array(9).fill(null),
+            heldItem: null
         };
 
         this.sessions.set(playerId, session);
@@ -227,7 +234,8 @@ export class GameServer {
                 z: entity.position.z,
                 yaw: entity.yaw,
                 pitch: entity.pitch,
-                health: entity.health
+                health: entity.health,
+                isOnFire: entity.isOnFire
             };
             this.send(socket, MessageType.S_ENTITY_SPAWN, spawnData);
         }
@@ -379,10 +387,10 @@ export class GameServer {
                 // Add item to inventory
                 const emptySlot = session.inventory.findIndex(item => item === null);
                 if (emptySlot !== -1) {
-                    // Check if block or custom item
-                    const isBlock = BLOCK_PROPERTIES[giveItem as unknown as BlockType] !== undefined;
+                    const blockId = parseInt(giveItem);
+                    const isBlock = !isNaN(blockId) && BLOCK_PROPERTIES[blockId as BlockType] !== undefined;
                     session.inventory[emptySlot] = {
-                        type: isBlock ? (giveItem as unknown as BlockType) : giveItem,
+                        type: isBlock ? blockId : giveItem,
                         count: giveCount
                     };
                     this.sendPlayerState(session);
@@ -400,7 +408,7 @@ export class GameServer {
         const session = this.sessions.get(playerId);
         if (!session) return;
 
-        const { action, slotIndex, containerId } = payload;
+        const { action, slotIndex, containerId, amount } = payload;
 
         if (action === "craft") {
             // Check crafting table recipe
@@ -457,10 +465,50 @@ export class GameServer {
                     this.awardAchievement(session, "Baker", "Eat some bread or other food!");
                 }
             }
-        } else if (action === "click") {
-            // Basic slot inventory swap / drag handling (mock inventory slot swap)
-            // A full swap routine:
-            // Just for demonstration, we can toggle items.
+        } else if (action === "click_pickup") {
+            let grid = session.inventory;
+            if (containerId === "crafting") grid = session.craftingGrid;
+            session.heldItem = grid[slotIndex];
+            grid[slotIndex] = null;
+            this.sendPlayerState(session);
+        } else if (action === "click_place") {
+            if (session.heldItem) {
+                let grid = session.inventory;
+                if (containerId === "crafting") grid = session.craftingGrid;
+                
+                const target = grid[slotIndex];
+                const placeCount = amount !== undefined ? amount : session.heldItem.count;
+                if (!target) {
+                    grid[slotIndex] = { type: session.heldItem.type, count: placeCount };
+                    session.heldItem.count -= placeCount;
+                    if (session.heldItem.count <= 0) session.heldItem = null;
+                } else if (target.type === session.heldItem.type) {
+                    target.count += placeCount;
+                    session.heldItem.count -= placeCount;
+                    if (session.heldItem.count <= 0) session.heldItem = null;
+                } else if (amount === undefined) {
+                    // Swap stacks
+                    const temp = target;
+                    grid[slotIndex] = session.heldItem;
+                    session.heldItem = temp;
+                }
+            }
+            this.sendPlayerState(session);
+        } else if (action === "click_split") {
+            let grid = session.inventory;
+            if (containerId === "crafting") grid = session.craftingGrid;
+            const target = grid[slotIndex];
+            if (target && target.count > 1) {
+                const half = Math.ceil(target.count / 2);
+                session.heldItem = { type: target.type, count: half };
+                target.count -= half;
+            }
+            this.sendPlayerState(session);
+        } else if (action === "creative_take") {
+            const isNum = !isNaN(Number(containerId));
+            const typeVal = isNum ? Number(containerId) : containerId;
+            session.heldItem = { type: typeVal, count: amount || 64 };
+            this.sendPlayerState(session);
         }
     }
 
@@ -509,7 +557,7 @@ export class GameServer {
         }
     }
 
-    private syncPlayerChunks(session: PlayerSession): void {
+    private async syncPlayerChunks(session: PlayerSession): Promise<void> {
         const px = Math.floor(session.position.x / 16);
         const pz = Math.floor(session.position.z / 16);
 
@@ -526,11 +574,29 @@ export class GameServer {
                     session.loadedChunks.add(key);
 
                     // Fetch or generate the chunk
-                    const chunk = world.getOrLoadChunk(cx, cz);
+                    const chunk = await world.getOrLoadChunk(cx, cz);
 
                     // Binary compress data to reduce network payloads
-                    const blocksStr = Buffer.from(chunk.blocks.buffer).toString("base64");
-                    const lightStr = Buffer.from(chunk.light.buffer).toString("base64");
+                    let blocksStr = "";
+                    let lightStr = "";
+                    if (typeof Buffer !== "undefined") {
+                        blocksStr = Buffer.from(chunk.blocks.buffer, chunk.blocks.byteOffset, chunk.blocks.byteLength).toString("base64");
+                        lightStr = Buffer.from(chunk.light.buffer, chunk.light.byteOffset, chunk.light.byteLength).toString("base64");
+                    } else {
+                        let binaryBlocks = "";
+                        const blockLen = chunk.blocks.byteLength;
+                        for (let i = 0; i < blockLen; i++) {
+                            binaryBlocks += String.fromCharCode(chunk.blocks[i]);
+                        }
+                        blocksStr = btoa(binaryBlocks);
+
+                        let binaryLight = "";
+                        const lightLen = chunk.light.byteLength;
+                        for (let i = 0; i < lightLen; i++) {
+                            binaryLight += String.fromCharCode(chunk.light[i]);
+                        }
+                        lightStr = btoa(binaryLight);
+                    }
 
                     const payload: SChunkDataPayload = {
                         x: cx,
@@ -554,6 +620,101 @@ export class GameServer {
             inventory: session.inventory
         };
         this.send(session.socket, MessageType.S_PLAYER_STATE, payload);
+    }
+
+    private runDynamicSpawning(): void {
+        if (this.sessions.size === 0) return;
+
+        // Count current hostiles
+        let hostileCount = 0;
+        for (const [_, entity] of this.entities) {
+            if (entity.type === MobType.ZOMBIE || entity.type === MobType.SKELETON || entity.type === MobType.CREEPER) {
+                hostileCount++;
+            }
+        }
+        
+        // If we reached cap, don't spawn more
+        if (hostileCount >= 25) return;
+
+        // Try spawning a few mobs
+        const players = Array.from(this.sessions.values());
+        for (const player of players) {
+            if (player.dead) continue;
+
+            const world = this.worlds[player.dimension || "overworld"];
+            // Try 5 attempts to find a spawning spot near this player
+            for (let attempt = 0; attempt < 5; attempt++) {
+                const angle = Math.random() * Math.PI * 2;
+                const dist = 16 + Math.random() * 24; // between 16 and 40 blocks
+                const sx = Math.floor(player.position.x + Math.cos(angle) * dist);
+                const sz = Math.floor(player.position.z + Math.sin(angle) * dist);
+
+                // Find a suitable Y height
+                const playerY = Math.floor(player.position.y);
+                let foundY = -1;
+
+                // Scan around player's Y level
+                for (let dy = -16; dy <= 16; dy++) {
+                    const sy = playerY + dy;
+                    if (sy < 1 || sy >= world.maxHeight - 2) continue;
+
+                    const blockFeet = world.getBlock(sx, sy, sz);
+                    const blockHead = world.getBlock(sx, sy + 1, sz);
+                    const blockUnder = world.getBlock(sx, sy - 1, sz);
+
+                    if (blockFeet === BlockType.AIR && blockHead === BlockType.AIR) {
+                        const propsUnder = BLOCK_PROPERTIES[blockUnder];
+                        if (propsUnder && propsUnder.isSolid && blockUnder !== BlockType.WATER && blockUnder !== BlockType.LAVA) {
+                            foundY = sy;
+                            break;
+                        }
+                    }
+                }
+
+                if (foundY !== -1) {
+                    // Check light levels
+                    const lightVal = world.getLight(sx, foundY, sz);
+                    const skylight = (lightVal >> 4) & 0x0F;
+                    const isNight = this.worldTime >= 12000 && this.worldTime < 24000;
+
+                    if (skylight < 7 || isNight) {
+                        // Choose a random hostile mob type
+                        const mobTypes = [MobType.ZOMBIE, MobType.SKELETON, MobType.CREEPER];
+                        const chosenType = mobTypes[Math.floor(Math.random() * mobTypes.length)];
+                        const entityId = `${chosenType}_spawn_${Date.now()}_${Math.floor(Math.random() * 10000)}`;
+
+                        let newEntity: Entity;
+                        const spawnPos = new Vector3(sx + 0.5, foundY, sz + 0.5);
+
+                        if (chosenType === MobType.ZOMBIE) {
+                            newEntity = new Zombie(entityId, spawnPos);
+                        } else if (chosenType === MobType.SKELETON) {
+                            newEntity = new Skeleton(entityId, spawnPos);
+                        } else {
+                            newEntity = new Creeper(entityId, spawnPos);
+                        }
+
+                        newEntity.dimension = player.dimension || "overworld";
+                        this.entities.set(entityId, newEntity);
+
+                        // Broadcast spawn
+                        const spawnData: SEntitySpawnPayload = {
+                            entityId: newEntity.id,
+                            type: newEntity.type,
+                            x: newEntity.position.x,
+                            y: newEntity.position.y,
+                            z: newEntity.position.z,
+                            yaw: newEntity.yaw,
+                            pitch: newEntity.pitch,
+                            health: newEntity.health,
+                            isOnFire: newEntity.isOnFire
+                        };
+                        this.broadcast(MessageType.S_ENTITY_SPAWN, spawnData);
+                        break; // Spawned one, stop attempts for this player
+                    }
+                }
+            }
+        }
     }
 
     private spawnInitialMobs(): void {
@@ -585,6 +746,11 @@ export class GameServer {
         // 1. Advance day/night cycle
         this.worldTime = (this.worldTime + 1) % 24000;
 
+        // Dynamic Spawning Engine: runs every 200 ticks
+        if (this.tickCount % 200 === 0) {
+            this.runDynamicSpawning();
+        }
+
         // Ticks worlds
         this.worlds.overworld.tick(this.tickCount);
         this.worlds.nether.tick(this.tickCount);
@@ -599,11 +765,18 @@ export class GameServer {
 
         for (const [id, e] of this.entities) {
             const world = this.worlds[e.dimension || "overworld"];
+            const lightLevel = world.getLight(
+                Math.floor(e.position.x),
+                Math.floor(e.position.y + 1), // check body/head height (since feet can be clipped/grounded)
+                Math.floor(e.position.z)
+            );
             e.update(
                 this.tickCount,
                 (x, y, z) => world.getBlock(x, y, z),
                 new Map(Array.from(this.sessions.entries()).map(([k, v]) => [k, { position: v.position, dead: v.dead, takeDamage: (d: number) => this.damagePlayer(v, d) }])),
-                (p) => spawnedProjectiles.push(p)
+                (p) => spawnedProjectiles.push(p),
+                lightLevel,
+                this.worldTime
             );
 
             if (e.dead) {
@@ -618,7 +791,8 @@ export class GameServer {
                     z: e.position.z,
                     yaw: e.yaw,
                     pitch: e.pitch,
-                    health: e.health
+                    health: e.health,
+                    isOnFire: e.isOnFire
                 };
                 this.broadcast(MessageType.S_ENTITY_UPDATE, update);
             }
@@ -635,7 +809,8 @@ export class GameServer {
                 z: p.position.z,
                 yaw: p.yaw,
                 pitch: p.pitch,
-                health: p.health
+                health: p.health,
+                isOnFire: p.isOnFire
             };
             this.broadcast(MessageType.S_ENTITY_SPAWN, spawnData);
         }
@@ -715,8 +890,8 @@ export class GameServer {
         this.broadcast(MessageType.S_CHAT_MESSAGE, payload);
     }
 
-    private send(socket: WebSocket, type: MessageType, payload: any): void {
-        if (socket.readyState === WebSocket.OPEN) {
+    private send(socket: ISocket, type: MessageType, payload: any): void {
+        if (socket.readyState === 1) { // 1 = OPEN
             socket.send(JSON.stringify({ type, payload }));
         }
     }
@@ -724,7 +899,7 @@ export class GameServer {
     private broadcast(type: MessageType, payload: any): void {
         const data = JSON.stringify({ type, payload });
         for (const [_, s] of this.sessions) {
-            if (s.socket.readyState === WebSocket.OPEN) {
+            if (s.socket.readyState === 1) { // 1 = OPEN
                 s.socket.send(data);
             }
         }

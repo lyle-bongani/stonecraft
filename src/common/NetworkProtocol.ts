@@ -127,6 +127,7 @@ export interface SEntitySpawnPayload {
     yaw: number;
     pitch: number;
     health: number;
+    isOnFire?: boolean;
 }
 
 export interface SEntityDespawnPayload {
@@ -141,6 +142,7 @@ export interface SEntityUpdatePayload {
     yaw: number;
     pitch: number;
     health: number;
+    isOnFire?: boolean;
 }
 
 export interface SChatMessagePayload {
